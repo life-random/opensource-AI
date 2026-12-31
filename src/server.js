@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createFeedService, filterObservations } from './earthquakes.js';
 import { createBriefingService, supportedFocus } from './briefing.js';
+import { createKmaFeedService, KmaError } from './kma.js';
 
 const files = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -25,9 +26,15 @@ function json(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function validateFilters(hours, minMagnitude) {
-  if (!allowedHours.includes(hours) || !allowedMagnitudes.includes(minMagnitude)) {
-    throw new HttpError(400, '지원하는 기간은 24시간 또는 7일이고, 최소 규모는 2.5, 4.0, 5.0입니다.');
+function validateProvider(provider) {
+  if (provider === 'usgs' || provider === 'kma') return provider;
+  throw new HttpError(400, '관측 출처는 USGS 또는 기상청을 선택해 주세요.');
+}
+
+function validateFilters(hours, minMagnitude, provider) {
+  const supportedMagnitude = allowedMagnitudes.includes(minMagnitude) || (provider === 'kma' && minMagnitude === 2);
+  if (!allowedHours.includes(hours) || !supportedMagnitude) {
+    throw new HttpError(400, '선택한 관측 출처에서 지원하는 기간과 규모 조건을 확인해 주세요.');
   }
   return { hours, minMagnitude };
 }
@@ -67,7 +74,12 @@ function checkOrigin(req) {
   throw new HttpError(403, '다른 사이트의 요청은 허용되지 않습니다.');
 }
 
-export function createApp({ feed = createFeedService(), briefing = createBriefingService(), now = Date.now } = {}) {
+export function createApp({
+  feed = createFeedService(),
+  kma = createKmaFeedService(),
+  briefing = createBriefingService(),
+  now = Date.now,
+} = {}) {
   let requestCount = 0;
   let resetAt = 0;
 
@@ -84,21 +96,26 @@ export function createApp({ feed = createFeedService(), briefing = createBriefin
         return res.end(contents);
       }
       if (req.method === 'GET' && pathname === '/api/health') {
-        return json(res, 200, { status: 'ok', aiEnabled: briefing.enabled });
+        return json(res, 200, { status: 'ok', aiEnabled: briefing.enabled, kmaEnabled: kma.enabled });
       }
       if (req.method === 'GET' && pathname === '/api/observations') {
-        const filters = validateFilters(Number(searchParams.get('hours') ?? 168), Number(searchParams.get('minMagnitude') ?? 2.5));
-        return json(res, 200, filterObservations(await feed.get(), filters));
+        const provider = validateProvider(searchParams.get('provider') ?? 'usgs');
+        const filters = validateFilters(Number(searchParams.get('hours') ?? 168),
+          Number(searchParams.get('minMagnitude') ?? (provider === 'kma' ? 2 : 2.5)), provider);
+        const snapshot = await (provider === 'kma' ? kma : feed).get();
+        return json(res, 200, filterObservations(snapshot, filters));
       }
       if (req.method === 'POST' && pathname === '/api/briefings') {
         checkOrigin(req);
         const body = await readBody(req);
-        const filters = validateFilters(body.hours, body.minMagnitude);
+        const provider = validateProvider(body.provider === undefined ? 'usgs' : body.provider);
+        const filters = validateFilters(body.hours, body.minMagnitude, provider);
         if (!supportedFocus.includes(body.focus) || !Number.isSafeInteger(body.generatedAt)
             || !['live', 'demo', 'stale'].includes(body.source)) {
           throw new HttpError(400, '선택한 관측과 브리핑 주제를 확인해 주세요.');
         }
-        const data = filterObservations(await feed.get(), filters);
+        const snapshot = await (provider === 'kma' ? kma : feed).get();
+        const data = filterObservations(snapshot, filters);
         if (data.generatedAt !== body.generatedAt || data.source !== body.source) {
           throw new HttpError(409, '관측 데이터가 변경되었습니다. 새로고침한 뒤 다시 생성해 주세요.');
         }
@@ -115,11 +132,11 @@ export function createApp({ feed = createFeedService(), briefing = createBriefin
           requestCount += 1;
         }
         const result = await briefing.create(data, body.focus);
-        return json(res, 200, { ...result, generatedAt: data.generatedAt, source: data.source, focus: body.focus });
+        return json(res, 200, { ...result, generatedAt: data.generatedAt, provider: data.provider, source: data.source, focus: body.focus });
       }
       throw new HttpError(404, '요청한 페이지를 찾을 수 없습니다.');
     } catch (error) {
-      if (error instanceof HttpError) return json(res, error.status, { error: error.message });
+      if (error instanceof HttpError || error instanceof KmaError) return json(res, error.status, { error: error.message });
       return json(res, 500, { error: '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' });
     }
   });
@@ -133,6 +150,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error('PORT 또는 DATA_MODE 환경변수의 값이 올바르지 않습니다.');
   }
   const feed = createFeedService({ mode });
-  const briefing = createBriefingService({ apiKey: process.env.OPENAI_API_KEY?.trim(), model: process.env.OPENAI_MODEL?.trim() || undefined });
-  createApp({ feed, briefing }).listen(port, host, () => console.log(`SEISMOS · http://${host}:${port}`));
+  const kma = createKmaFeedService({ apiKey: process.env.KMA_API_KEY?.trim() });
+  const briefing = createBriefingService({ apiKey: process.env.GEMINI_API_KEY?.trim(), model: process.env.GEMINI_MODEL?.trim() || undefined });
+  createApp({ feed, kma, briefing }).listen(port, host, () => console.log(`SEISMOS · http://${host}:${port}`));
 }

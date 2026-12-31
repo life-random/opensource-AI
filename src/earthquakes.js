@@ -1,7 +1,7 @@
 import { sampleFeed } from './sample.js';
 
 export const FEED = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson';
-const HOUR = 3_600_000;
+export const HOUR = 3_600_000;
 const MAX_AGE = 7 * 24 * HOUR;
 const REQUEST_ERROR_RETRY_MS = 30_000;
 const ID_PATTERN = /^[a-z0-9-]{1,80}$/i;
@@ -45,61 +45,67 @@ export function normalizeFeed(raw) {
 
 export function createFeedService({ mode = 'auto', fetcher = fetch, now = Date.now } = {}) {
   const sample = { ...normalizeFeed(sampleFeed), source: 'demo' };
+  if (mode === 'demo') return { get: async () => sample };
+
+  return createCachedFeed(async previous => {
+    const response = await fetcher(FEED, { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('USGS unavailable');
+    const data = normalizeFeed(await response.json());
+    if (now() - data.generatedAt > 15 * 60_000 || data.generatedAt > now() + 5 * 60_000
+        || (previous && data.generatedAt < previous.generatedAt)) throw new Error('USGS feed out of date');
+    return data;
+  }, { now, fallback: () => ({ ...sample, fallback: true }) });
+}
+
+export function createCachedFeed(load, { now, fallback }) {
   let cached;
-  let retryAt = 0;
+  let current;
+  let error;
+  let retryAt = -Infinity;
   let loading;
-  let failed = false;
 
   async function refresh() {
     try {
-      const response = await fetcher(FEED, { signal: AbortSignal.timeout(5000) });
-      if (!response.ok) throw new Error('USGS unavailable');
-      const data = normalizeFeed(await response.json());
-      if (now() - data.generatedAt > 15 * 60_000 || data.generatedAt > now() + 5 * 60_000
-          || (cached && data.generatedAt < cached.generatedAt)) throw new Error('USGS feed out of date');
-      cached = { ...data, source: 'live' };
+      cached = await load(cached);
+      current = { ...cached, source: 'live' };
+      error = undefined;
       retryAt = now() + 60_000;
-      return cached;
-    } catch {
+    } catch (failure) {
+      current = cached ? { ...cached, source: 'stale' } : undefined;
+      error = failure;
       retryAt = now() + REQUEST_ERROR_RETRY_MS;
-      return fallback();
     }
-  }
-
-  function fallback() {
-    return cached ? { ...cached, source: 'stale' } : { ...sample, fallback: true };
   }
 
   return {
     async get() {
-      if (mode === 'demo') return sample;
-      if (loading) return loading;
-      if (now() < retryAt) return failed ? fallback() : cached;
-      loading = refresh().then(result => {
-        failed = result.source !== 'live';
-        return result;
-      }).finally(() => { loading = undefined; });
-      return loading;
+      if (!loading && now() >= retryAt) loading = refresh().finally(() => { loading = undefined; });
+      await loading;
+      return current ?? fallback(error);
     },
   };
 }
 
 export function filterObservations(snapshot, { hours, minMagnitude }) {
+  const provider = snapshot.provider ?? 'usgs';
   const startAt = snapshot.generatedAt - hours * HOUR;
-  const events = snapshot.events.filter(event => event.time >= startAt && event.magnitude >= minMagnitude);
+  const events = snapshot.events.filter(event => event.time >= startAt && event.magnitude >= minMagnitude)
+    .map(event => ({
+      ...event,
+      url: snapshot.source === 'demo' ? null : provider === 'kma' ? event.url
+        : `https://earthquake.usgs.gov/earthquakes/eventpage/${event.id}/executive`,
+    }));
   const strongest = events.reduce((max, event) => !max || event.magnitude > max.magnitude ? event : max, null);
   const depths = events.map(event => event.depthKm).filter(Number.isFinite);
   const meanDepth = depths.length ? depths.reduce((sum, value) => sum + value, 0) / depths.length : null;
   return {
+    provider,
     source: snapshot.source,
     fallback: Boolean(snapshot.fallback),
     generatedAt: snapshot.generatedAt,
     startAt,
     filters: { hours, minMagnitude },
     stats: { count: events.length, strongest, meanDepth, strongCount: events.filter(event => event.magnitude >= 5).length },
-    events: events.map(event => ({
-      ...event,
-      url: snapshot.source === 'demo' ? null : `https://earthquake.usgs.gov/earthquakes/eventpage/${event.id}/executive`,
-    })),
+    events,
   };
 }

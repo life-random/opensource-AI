@@ -84,7 +84,7 @@ h1 { font-size: clamp(29px, 3vw, 41px); letter-spacing: -.075em; font-weight: 85
 .button:not(:disabled):hover { border-color: #a99ce8; background: #f9f7ff; }
 .refresh { margin-top: 6px; white-space: nowrap; }
 .refresh span { font: 18px/1 system-ui; }
-.toolbar { display: flex; align-items: center; gap: 12px; margin: 23px 0 16px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 23px 0 16px; }
 .segments { display: inline-flex; background: #ebedf5; padding: 3px; border-radius: 9px; gap: 2px; }
 .segments button { border: 0; min-height: 32px; padding: 0 11px; border-radius: 6px; white-space: nowrap; background: transparent; color: var(--soft); font-weight: 650; font-size: 12px; }
 .segments button[aria-pressed="true"] { color: #4f38bc; background: #fff; box-shadow: 0 1px 3px #1d13351a; }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="USGS 공개 관측 데이터와 AI를 연결하는 전 세계 지진 대시보드">
+  <meta name="description" content="USGS와 기상청 지진 데이터를 Gemini 브리핑으로 탐색하는 대시보드">
   <title>SEISMOS · 전 세계 지진 관측</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
@@ -22,9 +22,9 @@
       <a class="nav-link" href="#briefing"><span aria-hidden="true">✧</span> AI 브리핑</a>
     </nav>
     <div class="sidebar-footer">
-      <a href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php" target="_blank" rel="noopener noreferrer">
+      <a id="source-link" href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php" target="_blank" rel="noopener noreferrer">
         <span class="source-mark" aria-hidden="true">↗</span>
-        <span><b>USGS 공개 데이터</b><small>미국 지질조사국</small></span>
+        <span><b id="source-title">USGS 공개 데이터</b><small id="source-org">미국 지질조사국</small></span>
       </a>
     </div>
   </aside>
@@ -43,6 +43,13 @@
           <button type="button" class="button refresh" id="refresh"><span aria-hidden="true">↻</span> 새로고침</button>
         </div>
         <div class="toolbar">
+          <label class="filter">
+            <span>관측 출처</span>
+            <select id="provider">
+              <option value="usgs">USGS</option>
+              <option value="kma">기상청</option>
+            </select>
+          </label>
           <div class="segments" role="group" aria-label="관측 기간">
             <button type="button" data-hours="24" aria-pressed="false">최근 24시간</button>
             <button type="button" data-hours="168" aria-pressed="true">최근 7일</button>
@@ -50,6 +57,7 @@
           <label class="filter">
             <span>최소 규모</span>
             <select id="magnitude">
+              <option value="2" hidden disabled>M 2.0+</option>
               <option value="2.5">M 2.5+</option>
               <option value="4">M 4.0+</option>
               <option value="5">M 5.0+</option>
@@ -78,11 +86,11 @@
           </div>
           <div class="map-footer">
             <div class="legend" aria-label="규모 범례">
-              <span><i class="low"></i>M 2.5–&lt;4.0</span>
+              <span><i class="low"></i><span id="low-legend">M 2.5–&lt;4.0</span></span>
               <span><i class="medium"></i>M 4.0–&lt;5.0</span>
               <span><i class="high"></i>M 5.0+</span>
             </div>
-            <small>Natural Earth · USGS</small>
+            <small id="map-credit">Natural Earth · USGS</small>
           </div>
         </section>
         <section class="card briefing-card" id="briefing" aria-labelledby="brief-title">
@@ -121,7 +129,7 @@
           </div>
         </div>
       </section>
-      <footer class="main-footer"><span>SEISMOS</span><p>관측값은 USGS 검토에 따라 바뀔 수 있습니다.</p></footer>
+      <footer class="main-footer"><span>SEISMOS</span><p>관측값은 제공기관의 검토에 따라 바뀔 수 있습니다.</p></footer>
     </main>
   </div>
 </body>

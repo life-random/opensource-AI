@@ -15,10 +15,13 @@ const kst = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const kstYear = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric' });
-const sources = { live: 'USGS 관측', stale: '이전 관측', demo: '예시 데이터' };
+const providers = {
+  usgs: { label: 'USGS', name: '미국 지질조사국', url: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php' },
+  kma: { label: '기상청', name: '기상청 API허브', url: 'https://apihub.kma.go.kr/apiList.do?seqApi=7' },
+};
 const reasons = {
-  missing_key: 'OpenAI 키가 설정되면 생성형 브리핑을 사용할 수 있습니다.',
-  provider_error: 'OpenAI 응답을 받지 못해 관측 수치를 요약했습니다.',
+  missing_key: 'Gemini 키가 설정되면 생성형 브리핑을 사용할 수 있습니다.',
+  provider_error: 'Gemini 브리핑을 가져오지 못해 관측 수치를 요약했습니다.',
   no_observations: '이 조건으로 집계된 관측이 없습니다.',
 };
 const colors = { low: '#b399ff', medium: '#f09cd1', high: '#ff947d' };
@@ -106,7 +109,7 @@ function renderTable() {
     time.dateTime = new Date(event.time).toISOString();
     row.insertCell().append(time);
     const source = row.insertCell();
-    if (event.url) source.append(link('USGS ↗', event.url));
+    if (event.url) source.append(link(`${providers[data.provider].label} ↗`, event.url));
     else source.textContent = '예시';
     rows.append(row);
   }
@@ -180,7 +183,7 @@ function drawMap() {
   visiblePoints = events.map(event => {
     const [x, y] = project(event.longitude, event.latitude);
     const color = colors[level(event.magnitude)];
-    const radius = event.magnitude >= 5 ? 5 : 2.8 + (event.magnitude - 2.5) * .55;
+    const radius = event.magnitude >= 5 ? 5 : 2.8 + (event.magnitude - 2) * .55;
     context.beginPath();
     context.arc(x, y, radius + 3.3, 0, 2 * Math.PI);
     context.fillStyle = `${color}47`;
@@ -225,31 +228,47 @@ async function loadObservations() {
   observationRequest?.abort();
   const controller = new AbortController();
   observationRequest = controller;
+  const provider = $('#provider').value;
+  const { label } = providers[provider];
   const minMagnitude = $('#magnitude').value;
   generate.disabled = true;
   briefingRequest?.abort();
   result.replaceChildren();
   $('#refresh').disabled = true;
   $('#stats').setAttribute('aria-busy', 'true');
-  setStatus('데이터 확인 중');
+  setStatus(`${label} 데이터 확인 중`);
+  setNotice('');
+  if (data?.provider !== provider) {
+    data = undefined;
+    page = 0;
+    selectedId = undefined;
+    $('#window').textContent = '관측 시각 확인 중';
+    renderMetrics();
+    renderTable();
+    drawMap();
+  }
   try {
-    const observations = await request(`/api/observations?hours=${hours}&minMagnitude=${minMagnitude}`, { signal: controller.signal });
+    const query = new URLSearchParams({ provider, hours, minMagnitude });
+    const observations = await request(`/api/observations?${query}`, { signal: controller.signal });
     if (controller.signal.aborted) return;
     data = observations;
-    setStatus(sources[data.source], data.source);
+    const statusLabel = data.source === 'demo' ? '예시 데이터'
+      : data.source === 'stale' ? `${label} 이전 관측` : `${label} 관측`;
+    setStatus(statusLabel, data.source);
     const startYear = kstYear.format(data.startAt);
     const endYear = kstYear.format(data.generatedAt);
     $('#window').textContent = `${startYear} ${kst.format(data.startAt)} – ${startYear === endYear ? '' : `${endYear} `}${kst.format(data.generatedAt)} KST`;
     const message = data.fallback ? 'USGS에 연결할 수 없어 가상 관측을 표시합니다.'
-      : data.source === 'stale' ? 'USGS에 연결할 수 없어 이전에 수집한 관측을 표시합니다.'
-      : data.source === 'demo' ? '시연용으로 만든 가상 관측입니다.' : '';
+      : data.source === 'stale' ? `${label}에 연결할 수 없어 이전에 수집한 관측을 표시합니다.`
+      : data.source === 'demo' ? '시연용으로 만든 가상 관측입니다.'
+      : provider === 'kma' ? '기상청이 발표한 국내·외 지진 목록입니다. 이 조회 API에는 깊이 값이 없습니다.' : '';
     setNotice(message, data.source === 'stale');
-  } catch {
+  } catch (error) {
     if (controller.signal.aborted) return;
     data = undefined;
-    setStatus('연결 오류', 'error');
+    setStatus(`${label} 연결 오류`, 'error');
     $('#window').textContent = '–';
-    setNotice('관측 데이터를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.', true);
+    setNotice(error instanceof TypeError ? '관측 데이터를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.' : error.message, true);
   } finally {
     if (!controller.signal.aborted) {
       page = 0;
@@ -266,8 +285,10 @@ async function loadObservations() {
 
 function renderBriefing(briefing) {
   const article = element('article');
-  const engineLabel = briefing.engine === 'openai' ? `OpenAI · ${briefing.model}` : '규칙 기반 요약';
+  const engineLabel = briefing.engine === 'gemini' ? `Gemini · ${briefing.model}` : '규칙 기반 요약';
   article.append(element('span', engineLabel, 'engine'), element('h3', briefing.headline), element('p', briefing.summary));
+  const briefSource = briefing.source === 'demo' ? '예시 데이터' : providers[briefing.provider].label;
+  article.append(element('p', `근거 출처 · ${briefSource}`, 'result-note'));
   if (briefing.reason) article.append(element('p', reasons[briefing.reason], 'result-note'));
   if (briefing.references.length) {
     const list = element('ul');
@@ -294,7 +315,7 @@ async function makeBriefing() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({ ...data.filters, focus: $('#focus').value, generatedAt: data.generatedAt, source: data.source }),
+      body: JSON.stringify({ ...data.filters, provider: data.provider, focus: $('#focus').value, generatedAt: data.generatedAt, source: data.source }),
     });
     if (!controller.signal.aborted) renderBriefing(briefing);
   } catch (error) {
@@ -319,6 +340,20 @@ document.querySelectorAll('.nav-link').forEach(anchor => {
   }));
 });
 $('#magnitude').addEventListener('change', loadObservations);
+$('#provider').addEventListener('change', event => {
+  const provider = event.target.value;
+  const { label, name, url } = providers[provider];
+  const magnitude = $('#magnitude');
+  const kmaMinimum = magnitude.querySelector('[value="2"]');
+  kmaMinimum.hidden = kmaMinimum.disabled = provider !== 'kma';
+  if (Number(magnitude.value) <= 2.5 || !magnitude.value) magnitude.value = provider === 'kma' ? '2' : '2.5';
+  $('#low-legend').textContent = provider === 'kma' ? 'M 2.0–<4.0' : 'M 2.5–<4.0';
+  $('#source-link').href = url;
+  $('#source-title').textContent = `${label} 공개 데이터`;
+  $('#source-org').textContent = name;
+  $('#map-credit').textContent = `Natural Earth · ${label}`;
+  loadObservations();
+});
 $('#refresh').addEventListener('click', loadObservations);
 $('#focus').addEventListener('change', () => {
   if (!$('#refresh').disabled) resetBriefing();
