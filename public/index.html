@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="USGS 공개 관측 데이터와 AI를 연결하는 전 세계 지진 대시보드">
+  <title>SEISMOS · 전 세계 지진 관측</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 이동</a>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="SEISMOS 홈">
+      <span class="brand-mark" aria-hidden="true"><span></span></span>
+      <span><b>SEISMOS</b><small>지진 관측소</small></span>
+    </a>
+    <nav aria-label="대시보드 메뉴">
+      <span class="nav-label">워크스페이스</span>
+      <a class="nav-link active" href="#top" aria-current="location"><span aria-hidden="true">◫</span> 관측 대시보드</a>
+      <a class="nav-link" href="#events"><span aria-hidden="true">≡</span> 관측 목록</a>
+      <a class="nav-link" href="#briefing"><span aria-hidden="true">✧</span> AI 브리핑</a>
+    </nav>
+    <div class="sidebar-footer">
+      <a href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php" target="_blank" rel="noopener noreferrer">
+        <span class="source-mark" aria-hidden="true">↗</span>
+        <span><b>USGS 공개 데이터</b><small>미국 지질조사국</small></span>
+      </a>
+    </div>
+  </aside>
+  <div class="workspace" id="top">
+    <header class="topbar">
+      <p class="breadcrumb">워크스페이스 <span aria-hidden="true">/</span> <b>관측 대시보드</b></p>
+      <span id="source-badge" class="status" role="status"><i></i><span>데이터 확인 중</span></span>
+    </header>
+    <main id="main">
+      <section class="overview" aria-labelledby="page-title">
+        <div class="overview-heading">
+          <div>
+            <h1 id="page-title">전 세계 지진 관측</h1>
+            <p>지진의 위치와 규모를 살피고, 관측 데이터를 브리핑으로 읽어보세요.</p>
+          </div>
+          <button type="button" class="button refresh" id="refresh"><span aria-hidden="true">↻</span> 새로고침</button>
+        </div>
+        <div class="toolbar">
+          <div class="segments" role="group" aria-label="관측 기간">
+            <button type="button" data-hours="24" aria-pressed="false">최근 24시간</button>
+            <button type="button" data-hours="168" aria-pressed="true">최근 7일</button>
+          </div>
+          <label class="filter">
+            <span>최소 규모</span>
+            <select id="magnitude">
+              <option value="2.5">M 2.5+</option>
+              <option value="4">M 4.0+</option>
+              <option value="5">M 5.0+</option>
+            </select>
+          </label>
+          <p id="window">관측 시각 확인 중</p>
+        </div>
+        <p class="notice" id="notice" role="status" hidden></p>
+        <div class="stats" id="stats" aria-label="관측 통계">
+          <article class="metric"><span class="metric-icon purple" aria-hidden="true">◎</span><h2>전체 관측</h2><p id="count">–</p><small>선택한 기간 및 규모 기준</small></article>
+          <article class="metric"><span class="metric-icon coral" aria-hidden="true">↗</span><h2>최대 규모</h2><p id="max">–</p><small id="max-place">가장 큰 관측 지점</small></article>
+          <article class="metric"><span class="metric-icon teal" aria-hidden="true">⇣</span><h2>평균 깊이</h2><p id="depth">–</p><small>깊이 기록이 있는 관측 기준</small></article>
+          <article class="metric"><span class="metric-icon amber" aria-hidden="true">◇</span><h2>규모 5.0 이상</h2><p id="strong">–</p><small>선택 범위의 M 5.0+ 관측</small></article>
+        </div>
+      </section>
+      <div class="dashboard">
+        <section class="card map-card" aria-labelledby="map-title">
+          <div class="card-heading">
+            <div><h2 id="map-title">지진 분포 지도</h2><p>관측 지점을 선택해 위치와 규모를 확인하세요.</p></div>
+            <button id="map-reset" class="button reset" type="button" hidden>선택 해제</button>
+          </div>
+          <div class="map-view" id="map-view">
+            <canvas id="map" role="img" aria-label="세계 지진 관측 지도. 아래 관측 목록에서도 지점을 선택할 수 있습니다."></canvas>
+            <p class="map-grid-label" aria-hidden="true">GLOBAL VIEW</p>
+            <output class="map-detail" id="map-detail" hidden></output>
+          </div>
+          <div class="map-footer">
+            <div class="legend" aria-label="규모 범례">
+              <span><i class="low"></i>M 2.5–&lt;4.0</span>
+              <span><i class="medium"></i>M 4.0–&lt;5.0</span>
+              <span><i class="high"></i>M 5.0+</span>
+            </div>
+            <small>Natural Earth · USGS</small>
+          </div>
+        </section>
+        <section class="card briefing-card" id="briefing" aria-labelledby="brief-title">
+          <div class="briefing-heading">
+            <div class="spark" aria-hidden="true">✧</div>
+            <h2 id="brief-title">AI 브리핑</h2>
+            <p>선택한 관측 범위를 바탕으로<br>주요 수치와 근거 관측을 정리합니다.</p>
+          </div>
+          <div class="briefing-controls">
+            <label for="focus">브리핑 주제</label>
+            <select id="focus">
+              <option value="overview">전체 관측 요약</option>
+              <option value="magnitude">규모 중심 요약</option>
+              <option value="depth">깊이 중심 요약</option>
+            </select>
+            <button type="button" id="generate" class="button primary" disabled><span aria-hidden="true">✧</span> 브리핑 생성</button>
+          </div>
+          <div class="briefing-result" id="briefing-result" aria-live="polite"></div>
+        </section>
+      </div>
+      <section class="card events-card" id="events" aria-labelledby="events-title">
+        <div class="card-heading">
+          <div><h2 id="events-title">최근 지진 관측</h2><p id="event-info">최신순 · 한국 표준시(KST)</p></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">관측 위치</th><th scope="col">규모</th><th scope="col">깊이</th><th scope="col">발생 시각 (KST)</th><th scope="col">출처</th></tr></thead>
+            <tbody id="event-rows"><tr><td colspan="5">관측 데이터를 불러오는 중입니다.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="list-footer">
+          <span id="page-range">–</span>
+          <div class="pagination" role="group" aria-label="관측 목록 페이지">
+            <button type="button" class="button" id="previous" aria-label="이전 페이지" disabled>‹</button>
+            <button type="button" class="button" id="next" aria-label="다음 페이지" disabled>›</button>
+          </div>
+        </div>
+      </section>
+      <footer class="main-footer"><span>SEISMOS</span><p>관측값은 USGS 검토에 따라 바뀔 수 있습니다.</p></footer>
+    </main>
+  </div>
+</body>
+</html>
